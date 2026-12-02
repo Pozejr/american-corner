@@ -57,6 +57,7 @@ american-corner/
     └── american/              # Staff portal
         ├── login.php, logout.php, register.php, session.php
         ├── request_reset.php, reset_password.php
+        ├── mailer.php, mail_config.example.php   # Gmail SMTP for reset emails
         ├── dashboard.php
         ├── register_client.php, add_user.php
         ├── check_in*.php, check_out*.php        # Client and computer flows
@@ -98,7 +99,7 @@ The database is named **`client_management`**. Main tables:
 - PHP 7.4 or newer with the `mysqli` extension
 - MySQL 8 or MariaDB
 - Apache (XAMPP, WAMP, MAMP or a LAMP stack)
-- A mail setup for PHP `mail()` if you want password-reset emails to work
+- A Gmail account with an App Password, for password-reset emails (see step 5 below)
 
 ### Installation
 
@@ -123,12 +124,20 @@ The database is named **`client_management`**. Main tables:
    $dbname     = "client_management";
    ```
 
-5. **Start Apache and MySQL**, then open the app in your browser:
+5. **Set up Gmail for password-reset emails.** The "Forgot your password?" page sends its link through Gmail SMTP.
+   1. Turn on 2-Step Verification for the Gmail account ([security settings](https://myaccount.google.com/security)).
+   2. Create an App Password at <https://myaccount.google.com/apppasswords>. Your normal Gmail password will not work.
+   3. Copy `staff/american/mail_config.example.php` to `staff/american/mail_config.php` and fill in your Gmail address and the App Password. This file is git-ignored, so your credentials are never committed.
+   4. Optionally set `base_url` in that file to the public address of the app so reset links point to the right place.
+
+   If you get a "certificate verify failed" error on XAMPP/Windows, set `openssl.cafile` in `php.ini` to a CA bundle (for example from <https://curl.se/ca/cacert.pem>), or as a last resort set `'verify_peer' => false`. Failures are written to the PHP error log.
+
+6. **Start Apache and MySQL**, then open the app in your browser:
    ```
    http://localhost/american-corner/
    ```
 
-6. **Sign in or create your own admin.** The sample data includes demo accounts (`admin_demo`, `staff_demo1`, `staff_demo2`) that all use the password `ChangeMe123!`. Change or delete them before real use. To add your own admin, generate a hashed password:
+7. **Sign in or create your own admin.** The sample data includes demo accounts (`admin_demo`, `staff_demo1`, `staff_demo2`) that all use the password `ChangeMe123!`. Change or delete them before real use. To add your own admin, generate a hashed password:
    ```php
    <?php echo password_hash('YourStrongPassword1!', PASSWORD_BCRYPT);
    ```
@@ -154,7 +163,7 @@ The landing page (`index.php`) links to both portals.
 
 This project was built as an internship system and is best treated as a starting point. Before using it in production, consider:
 
-- **SQL injection:** several scripts (for example `admin/admin.php`, `admin/admin_login.php`, `staff/american/register.php`, `request_reset.php`) build queries by concatenating user input. Switch these to prepared statements, as `dashboard.php` and `add_program.php` already do.
+- **SQL injection:** several scripts (for example `admin/admin.php`, `admin/admin_login.php`, `staff/american/register.php`; the password-reset pages already use prepared statements) build queries by concatenating user input. Switch these to prepared statements, as `dashboard.php` and `add_program.php` already do.
 - **Database credentials:** the default is `root` with an empty password. Use a dedicated MySQL user with a strong password and move credentials out of version control.
 - **Demo accounts:** the sample users share a known password. Remove them or change the passwords before deploying.
 - **Hard-coded paths:** some links and defaults assume a specific local setup (for example `/dashboard.php` and a Windows `htdocs` path for profile pictures).

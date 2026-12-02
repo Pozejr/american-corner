@@ -1,35 +1,60 @@
 <?php
 include 'db.php';
+require_once 'mailer.php';
 
 if (isset($_POST['reset_request'])) {
-    $email = $_POST['email'];
+    $email = trim($_POST['email']);
 
     // Check if the email exists
-    $sql = "SELECT id FROM users WHERE email = '$email'";
-    $result = $conn->query($sql);
+    $stmt = $conn->prepare("SELECT id FROM users WHERE email = ?");
+    $stmt->bind_param("s", $email);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    $stmt->close();
 
     if ($result->num_rows > 0) {
         // Generate a unique token
         $token = bin2hex(random_bytes(50));
         $expires_at = date("Y-m-d H:i:s", strtotime('+1 hour'));
 
-        // Store the token and expiration time in the database
-        $sql = "INSERT INTO password_resets (email, token, expires_at) VALUES ('$email', '$token', '$expires_at')";
-        if ($conn->query($sql) === TRUE) {
-            // Send the email
-            $reset_link = "http://yourwebsite.com/reset_password.php?token=$token";
-            $subject = "Password Reset Request";
-            $message = "Click the following link to reset your password: $reset_link";
-            $headers = "From: no-reply@yourwebsite.com";
+        // Remove any older reset requests for this email, then store the new token
+        $stmt = $conn->prepare("DELETE FROM password_resets WHERE email = ?");
+        $stmt->bind_param("s", $email);
+        $stmt->execute();
+        $stmt->close();
 
-            if (mail($email, $subject, $message, $headers)) {
+        $stmt = $conn->prepare("INSERT INTO password_resets (email, token, expires_at) VALUES (?, ?, ?)");
+        $stmt->bind_param("sss", $email, $token, $expires_at);
+
+        if ($stmt->execute()) {
+            // Build the reset link (set 'base_url' in mail_config.php to override)
+            $mailConfig = is_file(__DIR__ . '/mail_config.php') ? require __DIR__ . '/mail_config.php' : [];
+            if (!empty($mailConfig['base_url'])) {
+                $base = rtrim($mailConfig['base_url'], '/');
+            } else {
+                $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+                $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/');
+                $base = $scheme . '://' . $_SERVER['HTTP_HOST'] . $dir;
+            }
+            $reset_link = $base . '/reset_password.php?token=' . $token;
+
+            $subject = "Password Reset Request";
+            $message = "We received a request to reset your password.\r\n\r\n"
+                     . "Click the link below to choose a new one (valid for 1 hour):\r\n"
+                     . $reset_link . "\r\n\r\n"
+                     . "If you did not ask for this, you can ignore this email.";
+
+            if (smtp_send_mail($email, $subject, $message, $mailError)) {
                 echo "<div class='alert alert-success'>Password reset link has been sent to your email.</div>";
             } else {
-                echo "<div class='alert alert-danger'>Failed to send the email.</div>";
+                error_log('Password reset email failed: ' . $mailError);
+                echo "<div class='alert alert-danger'>Failed to send the email. Please contact the administrator.</div>";
             }
         } else {
-            echo "<div class='alert alert-danger'>Error: " . $sql . "<br>" . $conn->error . "</div>";
+            error_log('Password reset insert failed: ' . $stmt->error);
+            echo "<div class='alert alert-danger'>Something went wrong. Please try again.</div>";
         }
+        $stmt->close();
     } else {
         echo "<div class='alert alert-danger'>No account found with that email.</div>";
     }

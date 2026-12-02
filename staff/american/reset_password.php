@@ -1,36 +1,56 @@
 <?php
 include 'db.php';
 
-if (isset($_GET['token'])) {
-    $token = $_GET['token'];
+$token = $_POST['token'] ?? $_GET['token'] ?? '';
+$message = '';
+$done = false;
 
-    // Verify the token
-    $sql = "SELECT email FROM password_resets WHERE token = '$token' AND expires_at > NOW()";
-    $result = $conn->query($sql);
-
-    if ($result->num_rows > 0) {
-        $row = $result->fetch_assoc();
+// Look up the email that belongs to a valid, unexpired token
+$email = null;
+if ($token !== '') {
+    $stmt = $conn->prepare("SELECT email FROM password_resets WHERE token = ? AND expires_at > NOW()");
+    $stmt->bind_param("s", $token);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    if ($row) {
         $email = $row['email'];
-    } else {
-        echo "Invalid or expired token.";
-        exit;
     }
 }
 
+if ($email === null) {
+    echo "Invalid or expired token.";
+    exit;
+}
+
 if (isset($_POST['reset_password'])) {
-    $new_password = password_hash($_POST['new_password'], PASSWORD_BCRYPT);
-    $email = $_POST['email'];
+    $password = $_POST['new_password'] ?? '';
 
-    // Update the user's password
-    $sql = "UPDATE users SET password = '$new_password' WHERE email = '$email'";
-    if ($conn->query($sql) === TRUE) {
-        // Delete the reset token
-        $sql = "DELETE FROM password_resets WHERE email = '$email'";
-        $conn->query($sql);
-
-        echo "Your password has been reset successfully.";
+    // Minimum 8 characters, with upper and lower case letters, a number and a special character
+    if (!preg_match('/^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)(?=.*[\W_]).{8,}$/', $password)) {
+        $message = "Password must be at least 8 characters and include an uppercase letter, a lowercase letter, a number and a special character.";
     } else {
-        echo "Error updating password: " . $conn->error;
+        $new_password = password_hash($password, PASSWORD_BCRYPT);
+
+        // The email comes from the verified token, never from the form
+        $stmt = $conn->prepare("UPDATE users SET password = ? WHERE email = ?");
+        $stmt->bind_param("ss", $new_password, $email);
+
+        if ($stmt->execute()) {
+            $stmt->close();
+            // Delete the reset token(s) so the link cannot be used again
+            $stmt = $conn->prepare("DELETE FROM password_resets WHERE email = ?");
+            $stmt->bind_param("s", $email);
+            $stmt->execute();
+            $stmt->close();
+
+            $done = true;
+            $message = "Your password has been reset successfully.";
+        } else {
+            error_log('Password update failed: ' . $stmt->error);
+            $message = "Error updating password. Please try again.";
+            $stmt->close();
+        }
     }
 }
 ?>
@@ -44,11 +64,18 @@ if (isset($_POST['reset_password'])) {
 </head>
 <body>
     <h2>Reset Password</h2>
+    <?php if ($message !== ''): ?>
+        <p><?php echo htmlspecialchars($message); ?></p>
+    <?php endif; ?>
+    <?php if ($done): ?>
+        <p><a href="login.php">Go to login</a></p>
+    <?php else: ?>
     <form method="post" action="">
-        <input type="hidden" name="email" value="<?php echo htmlspecialchars($email); ?>">
+        <input type="hidden" name="token" value="<?php echo htmlspecialchars($token); ?>">
         <label for="new_password">New Password:</label>
         <input type="password" id="new_password" name="new_password" required>
         <button type="submit" name="reset_password">Reset Password</button>
     </form>
+    <?php endif; ?>
 </body>
 </html>
